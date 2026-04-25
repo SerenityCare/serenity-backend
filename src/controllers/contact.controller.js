@@ -1,4 +1,8 @@
 ﻿import { insertContactSubmission } from "../repositories/contact.repo.js";
+import {
+  formatContactNotification,
+  sendRequestNotifications
+} from "../services/notification.service.js";
 
 export async function createContactSubmission(req, res) {
   try {
@@ -12,6 +16,10 @@ export async function createContactSubmission(req, res) {
         error: "Failed to save contact message"
       });
     }
+
+    sendRequestNotifications(formatContactNotification(result)).catch((error) => {
+      console.error("[contact notification error]", error.message);
+    });
 
     res.json({
       success: true,

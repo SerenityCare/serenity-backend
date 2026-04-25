@@ -1,4 +1,10 @@
 ﻿import {
+  formatAppointmentNotification,
+  formatLeadNotification,
+  sendRequestNotifications
+} from "./notification.service.js";
+
+import {
   createAppointmentRequest,
   createLeadRequest
 } from "../repositories/leads.repo.js";
@@ -135,7 +141,7 @@ function validateAppointmentPayload(payload = {}) {
 export async function submitLead(payload = {}) {
   validateLeadPayload(payload);
 
-  return await createLeadRequest({
+  const lead = await createLeadRequest({
     slug: slug("lead"),
     sessionId: payload.sessionId || null,
     fullName: cleanText(payload.fullName),
@@ -147,12 +153,18 @@ export async function submitLead(payload = {}) {
     county: cleanText(payload.county),
     message: cleanText(payload.message)
   });
+
+  sendRequestNotifications(formatLeadNotification(lead)).catch((error) => {
+    console.error("[lead notification error]", error.message);
+  });
+
+  return lead;
 }
 
 export async function submitAppointment(payload = {}) {
   validateAppointmentPayload(payload);
 
-  return await createAppointmentRequest({
+  const appointment = await createAppointmentRequest({
     slug: slug("appt"),
     sessionId: payload.sessionId || null,
     fullName: cleanText(payload.fullName),
@@ -167,6 +179,12 @@ export async function submitAppointment(payload = {}) {
     locationPreference: cleanText(payload.locationPreference),
     notes: cleanText(payload.notes)
   });
+
+  sendRequestNotifications(formatAppointmentNotification(appointment)).catch((error) => {
+    console.error("[appointment notification error]", error.message);
+  });
+
+  return appointment;
 }
 
 export { ValidationError };
