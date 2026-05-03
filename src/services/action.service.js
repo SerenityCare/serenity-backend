@@ -61,9 +61,9 @@ export function buildActions(context, actionKeys = []) {
 
   const fallback = fallbackActionMap(context);
   const combined = {
-    ...fallback,
-    ...dbActions
-  };
+  ...fallback,
+  ...dbActions
+};
 
   return actionKeys
     .map((key) => combined[key])

@@ -20,6 +20,7 @@ import {
   getRecentMessages,
   insertConversationMessage,
   touchSession,
+  updateSessionContact,
   upsertConversationSummary
 } from "../repositories/assistant.repo.js";
 import { env } from "../config/env.js";
@@ -42,6 +43,48 @@ function titleCase(value) {
     .join(" ");
 }
 
+function extractContactDetails(text = "") {
+  const input = String(text || "");
+
+  const emailMatch = input.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const phoneMatch = input.match(/(\+?\d[\d\s\-().]{6,}\d)/);
+
+  return {
+    email: emailMatch ? emailMatch[0].trim() : "",
+    phone: phoneMatch ? phoneMatch[0].replace(/[^\d+]/g, "").trim() : ""
+  };
+}
+
+function buildLeadCaptureReply(missing = []) {
+  const missingText = missing.join(" and ");
+
+  return buildReplyPayload({
+    reply:
+      `Before we continue, please share your ${missingText}. This helps Serenity follow up correctly.`,
+    followUpQuestion:
+      `Please send your ${missingText} so we can continue.`,
+    intent: "lead_capture",
+    riskLevel: "low",
+    quickReplies: [],
+    actionKeys: []
+  });
+}
+
+function buildLeadCaptureActions(missing = []) {
+  return [
+    {
+      action_key: "lead_capture_form",
+      label: "Continue",
+      action_type: "lead_capture_form",
+      fields: missing.map((field) => ({
+        name: field === "email address" ? "email" : "phone",
+        label: field === "email address" ? "Email Address" : "Phone Number",
+        type: field === "email address" ? "email" : "tel",
+        required: true
+      }))
+    }
+  ];
+}
 function buildMemory(summary, recentMessages) {
   return {
     summary,
@@ -382,7 +425,13 @@ async function maybeLogRiskEvents({ context, sessionId, safety }) {
   }
 }
 
-export async function handleAssistantMessage({ sessionToken, userMessage }) {
+export async function handleAssistantMessage({
+  sessionToken,
+  userMessage,
+  userName = "",
+  userEmail = "",
+  userPhone = ""
+}) {
   const session = await getOrCreateSession(sessionToken);
 
   if (!session?.id) {
@@ -395,22 +444,127 @@ export async function handleAssistantMessage({ sessionToken, userMessage }) {
 
   const intent = detectIntent(userMessage, context);
   const safety = detectSafetyFlags(userMessage);
+  const extractedContact = extractContactDetails(userMessage);
+
+  const nextUserName = normalizeText(userName || session.user_name || "");
+  const nextUserEmail = normalizeText(userEmail || extractedContact.email || session.user_email || "");
+  const nextUserPhone = normalizeText(userPhone || extractedContact.phone || session.user_phone || "");
+
+  if (
+    nextUserName !== normalizeText(session.user_name || "") ||
+    nextUserEmail !== normalizeText(session.user_email || "") ||
+    nextUserPhone !== normalizeText(session.user_phone || "")
+  ) {
+    await updateSessionContact(session.id, {
+  userName: nextUserName || null,
+  userEmail: nextUserEmail || null,
+  userPhone: nextUserPhone || null
+});
+  }
 
   await insertConversationMessage({
     sessionId: session.id,
     role: "user",
     messageText: userMessage,
-    messageJson: { text: userMessage },
+    messageJson: {
+      text: userMessage,
+      lead_capture: {
+        user_name: nextUserName || null,
+        user_email: nextUserEmail || null,
+        user_phone: nextUserPhone || null
+      }
+    },
     intentDetected: intent.intent || null,
     confidenceScore: intent.confidence || null,
     riskFlags: safety.flags || []
   });
 
-  let modelPayload = await maybeHandleDeterministicFlow({
-    context,
-    intent,
-    userMessage
-  });
+  const missingLeadFields = [];
+
+  if (!nextUserEmail) {
+    missingLeadFields.push("email address");
+  }
+
+  if (!nextUserPhone) {
+    missingLeadFields.push("phone number");
+  }
+
+  if (missingLeadFields.length) {
+    const leadCapturePayload = buildLeadCaptureReply(missingLeadFields);
+
+    const finalPayload = {
+      reply: leadCapturePayload.reply || "",
+      follow_up_question: leadCapturePayload.follow_up_question || "",
+      intent: leadCapturePayload.intent || "lead_capture",
+      risk_level: leadCapturePayload.risk_level || safety.riskLevel || "low",
+      quick_replies: Array.isArray(leadCapturePayload.quick_replies)
+        ? leadCapturePayload.quick_replies
+        : [],
+      actions: buildLeadCaptureActions(missingLeadFields)
+    };
+
+    await insertConversationMessage({
+      sessionId: session.id,
+      role: "assistant",
+      messageText: finalPayload.reply || "",
+      messageJson: finalPayload,
+      intentDetected: finalPayload.intent || null,
+      confidenceScore: intent.confidence || null,
+      riskFlags: safety.flags || []
+    });
+
+    await touchSession(
+      session.id,
+      finalPayload.intent || "lead_capture",
+      finalPayload.risk_level || safety.riskLevel || "low"
+    );
+
+    const nextMemory = extractStructuredMemory(summary, userMessage, {
+      ...intent,
+      intent: "lead_capture"
+    });
+
+    await upsertConversationSummary({
+      sessionId: session.id,
+      runningSummary: nextMemory.runningSummary,
+      extractedNeeds: {
+  ...nextMemory.extractedNeeds,
+  lead_capture_required: true,
+  pending_lead_intent: intent,
+  pending_lead_message: userMessage,
+  missing_lead_fields: missingLeadFields,
+  user_email: nextUserEmail || null,
+  user_phone: nextUserPhone || null
+},
+      extractedPreferences: nextMemory.extractedPreferences
+    });
+
+    await maybeLogRiskEvents({
+      context,
+      sessionId: session.id,
+      safety
+    });
+
+    return finalPayload;
+  }
+  const pendingLeadIntent = summary?.extracted_needs?.pending_lead_intent || null;
+const pendingLeadMessage = summary?.extracted_needs?.pending_lead_message || "";
+
+const effectiveIntent =
+  summary?.extracted_needs?.lead_capture_required && pendingLeadIntent
+    ? pendingLeadIntent
+    : intent;
+
+const effectiveUserMessage =
+  summary?.extracted_needs?.lead_capture_required && pendingLeadMessage
+    ? pendingLeadMessage
+    : userMessage;
+
+ let modelPayload = await maybeHandleDeterministicFlow({
+  context,
+  intent: effectiveIntent,
+  userMessage: effectiveUserMessage
+});
 
   if (!modelPayload) {
     const memory = buildMemory(summary, recentMessages);
@@ -430,7 +584,12 @@ export async function handleAssistantMessage({ sessionToken, userMessage }) {
       try {
         const prompt = buildPrompt({
           context,
-          session,
+          session: {
+            ...session,
+            user_name: nextUserName || session.user_name || null,
+            user_email: nextUserEmail || session.user_email || null,
+            user_phone: nextUserPhone || session.user_phone || null
+          },
           memory,
           userMessage,
           intent,
@@ -467,12 +626,18 @@ export async function handleAssistantMessage({ sessionToken, userMessage }) {
     }
   }
 
+let actions = [];
+
+// preserve lead capture form if present
+if (Array.isArray(modelPayload.actions) && modelPayload.actions.length) {
+  actions = modelPayload.actions;
+} else {
   const actionKeys = Array.isArray(modelPayload.action_keys)
     ? modelPayload.action_keys
     : [];
 
-  const actions = buildActions(context, actionKeys);
-
+  actions = buildActions(context, actionKeys);
+}
   const finalPayload = {
     reply: modelPayload.reply || "",
     follow_up_question: modelPayload.follow_up_question || "",
@@ -501,13 +666,19 @@ export async function handleAssistantMessage({ sessionToken, userMessage }) {
   );
 
   const nextMemory = extractStructuredMemory(summary, userMessage, intent);
-
-  await upsertConversationSummary({
-    sessionId: session.id,
-    runningSummary: nextMemory.runningSummary,
-    extractedNeeds: nextMemory.extractedNeeds,
-    extractedPreferences: nextMemory.extractedPreferences
-  });
+await upsertConversationSummary({
+  sessionId: session.id,
+  runningSummary: nextMemory.runningSummary,
+  extractedNeeds: {
+    ...nextMemory.extractedNeeds,
+    lead_capture_required: false,
+    pending_lead_intent: null,
+    pending_lead_message: null,
+    user_email: nextUserEmail || null,
+    user_phone: nextUserPhone || null
+  },
+  extractedPreferences: nextMemory.extractedPreferences
+});
 
   await maybeLogRiskEvents({
     context,

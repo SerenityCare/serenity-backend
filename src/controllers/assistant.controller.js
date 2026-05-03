@@ -61,10 +61,17 @@ export async function chat(req, res) {
       return res.status(400).json({ error: "Missing user_message" });
     }
 
-    const payload = await handleAssistantMessage({
-      sessionToken,
-      userMessage
-    });
+const userName = String(req.body?.user_name || req.body?.userName || "").trim();
+const userEmail = String(req.body?.user_email || req.body?.userEmail || "").trim();
+const userPhone = String(req.body?.user_phone || req.body?.userPhone || "").trim();
+
+const payload = await handleAssistantMessage({
+  sessionToken,
+  userMessage,
+  userName,
+  userEmail,
+  userPhone
+});
 
     res.json(payload);
   } catch (error) {

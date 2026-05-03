@@ -286,6 +286,26 @@ export async function searchFaqsByKeyword(keyword) {
    CONVERSATION / MEMORY
 ========================= */
 
+export async function updateSessionContact(sessionId, patch = {}) {
+  const updates = {};
+
+  if (patch.userName) updates.user_name = patch.userName;
+  if (patch.userPhone) updates.user_phone = patch.userPhone;
+  if (patch.userEmail) updates.user_email = patch.userEmail;
+
+  if (!Object.keys(updates).length) return null;
+
+  updates.updated_at = new Date().toISOString();
+
+  const rows = await updateRows(
+    "conversation_sessions",
+    updates,
+    { id: sessionId }
+  );
+
+  return rows[0] || null;
+}
+
 export async function getSessionByToken(sessionToken) {
   return await selectRows({
     table: "conversation_sessions",
