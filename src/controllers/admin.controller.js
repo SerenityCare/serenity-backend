@@ -70,6 +70,15 @@ export async function getLeads(req, res) {
   }
 }
 
+export async function getCallbacks(req, res) {
+  try {
+    const rows = await adminRepo.getAdminCallbacks(getPaging(req));
+    sendOk(res, { callbacks: rows });
+  } catch (error) {
+    sendError(res, error, "Failed to load callback requests.");
+  }
+}
+
 export async function getAppointments(req, res) {
   try {
     const rows = await adminRepo.getAdminRecentAppointments(getPaging(req));
@@ -160,6 +169,15 @@ export async function patchAppointmentStatus(req, res) {
   }
 }
 
+export async function patchCallbackStatus(req, res) {
+  try {
+    const row = await adminRepo.updateCallbackStatus(req.params.id, req.body.status);
+    sendOk(res, { callback: row });
+  } catch (error) {
+    sendError(res, error, "Failed to update callback status.");
+  }
+}
+
 export async function patchContactStatus(req, res) {
   try {
     const row = await adminRepo.updateContactStatus(req.params.id, req.body.status);
@@ -175,5 +193,60 @@ export async function patchConversationStatus(req, res) {
     sendOk(res, { conversation: row });
   } catch (error) {
     sendError(res, error, "Failed to update conversation status.");
+  }
+}
+
+export async function createAccount(req, res) {
+  try {
+    const accountAdmin = await import("../services/account-admin.service.js");
+    const account = await accountAdmin.createAccount(req.careAdmin.client, req.body);
+    res.status(201).json({ success: true, account });
+  } catch (error) {
+    console.error("[ACCOUNT CREATE ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Account creation failed." });
+  }
+}
+
+export async function getAccounts(req, res) {
+  try {
+    const accountAdmin = await import("../services/account-admin.service.js");
+    const accounts = await accountAdmin.accountsDirectory(req.careAdmin.user.id, req.query);
+    res.json({ success: true, accounts });
+  } catch (error) {
+    console.error("[ACCOUNT LIST ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Accounts could not be loaded." });
+  }
+}
+
+export async function getAccount(req, res) {
+  try {
+    const accountAdmin = await import("../services/account-admin.service.js");
+    const account = await accountAdmin.accountDetails(req.params.id);
+    res.json({ success: true, account });
+  } catch (error) {
+    console.error("[ACCOUNT READ ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Account could not be loaded." });
+  }
+}
+
+export async function patchAccount(req, res) {
+  try {
+    const accountAdmin = await import("../services/account-admin.service.js");
+    const account = await accountAdmin.updateAccount(req.careAdmin.client, req.params.id, req.body);
+    res.json({ success: true, account });
+  } catch (error) {
+    console.error("[ACCOUNT UPDATE ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Account update failed." });
+  }
+}
+
+export async function sendPatientPortalEmail(req, res) {
+  try {
+    const patientPortal = await import("../services/patient-portal.service.js");
+    const result = await patientPortal.sendPatientPortalEmail(req.careAdmin.user.id, req.params.id);
+    res.json({ success: true, portal: result });
+  } catch (error) {
+    console.error("[PATIENT PORTAL EMAIL ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Patient portal email could not be sent." });
   }
 }

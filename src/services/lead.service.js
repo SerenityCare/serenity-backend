@@ -1,4 +1,4 @@
-﻿import {
+import {
   formatAppointmentNotification,
   formatLeadNotification,
   sendRequestNotifications
@@ -6,8 +6,9 @@
 
 import {
   createAppointmentRequest,
-  createLeadRequest
+  createCallbackRequest
 } from "../repositories/leads.repo.js";
+import { getServices } from "../repositories/assistant.repo.js";
 
 class ValidationError extends Error {
   constructor(message, errors = {}) {
@@ -25,6 +26,90 @@ function slug(prefix) {
 function cleanText(value) {
   const next = String(value ?? "").trim();
   return next || null;
+}
+
+function serviceKey(value) {
+  return String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+async function resolveBookedService(desiredService, suppliedServiceId, errorField = "desired_service") {
+  const services = await getServices();
+  if (suppliedServiceId) {
+    const selected = services.find((service) => service.id === suppliedServiceId);
+    if (!selected) {
+      throw new ValidationError("Validation failed", {
+        [errorField]: "Please choose an available service."
+      });
+    }
+    return selected;
+  }
+
+  const wanted = serviceKey(desiredService);
+  const matches = services.filter(
+    (service) => serviceKey(service.name) === wanted || serviceKey(service.slug) === wanted
+  );
+  if (matches.length !== 1) {
+    throw new ValidationError("Validation failed", {
+      [errorField]: "The selected service could not be matched uniquely. Please choose it again."
+    });
+  }
+  return matches[0];
+}
+
+function cleanList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map(cleanText).filter(Boolean);
+}
+
+async function resolveBookedServices({
+  desiredService,
+  desiredServices = [],
+  suppliedServiceId,
+  suppliedServiceIds = [],
+  errorField = "desired_service"
+}) {
+  const services = await getServices();
+  const selected = [];
+  const seen = new Set();
+  const add = (service) => {
+    if (service && !seen.has(service.id)) {
+      seen.add(service.id);
+      selected.push(service);
+    }
+  };
+
+  for (const id of [cleanText(suppliedServiceId), ...cleanList(suppliedServiceIds)]) {
+    if (!id) continue;
+    const match = services.find((service) => service.id === id);
+    if (!match) {
+      throw new ValidationError("Validation failed", {
+        [errorField]: "One or more selected services are no longer available."
+      });
+    }
+    add(match);
+  }
+
+  for (const rawName of [cleanText(desiredService), ...cleanList(desiredServices)]) {
+    if (!rawName || rawName === "__other__") continue;
+    const wanted = serviceKey(rawName);
+    const matches = services.filter(
+      (service) => serviceKey(service.name) === wanted || serviceKey(service.slug) === wanted
+    );
+    if (matches.length !== 1) {
+      throw new ValidationError("Validation failed", {
+        [errorField]: `The service "${rawName}" could not be matched uniquely. Please choose it again.`
+      });
+    }
+    add(matches[0]);
+  }
+
+  if (!selected.length) {
+    throw new ValidationError("Validation failed", {
+      [errorField]: "Please choose at least one available service."
+    });
+  }
+
+  return selected;
 }
 
 function normalizePhone(value) {
@@ -84,8 +169,14 @@ function validateLeadPayload(payload = {}) {
     errors.phone = "Please enter a valid phone number like +1 8760901234.";
   }
 
-  if (cleanText(payload.email) && !isValidEmail(payload.email)) {
+  if (!cleanText(payload.email)) {
+    errors.email = "Please enter your email address.";
+  } else if (!isValidEmail(payload.email)) {
     errors.email = "Please enter a valid email address.";
+  }
+
+  if (!cleanText(payload.serviceInterest)) {
+    errors.service_interest = "Please choose the service you are interested in.";
   }
 
   if (!cleanText(payload.serviceInterestRaw) && cleanText(payload.serviceInterest) === "__other__") {
@@ -120,9 +211,14 @@ function validateAppointmentPayload(payload = {}) {
     errors.desired_service_other = "Please enter the service you want to book.";
   }
 
-  const normalizedDesiredService = cleanText(payload.desiredService);
-  if (!normalizedDesiredService) {
-    errors.desired_service = "Please choose the service you want.";
+  const hasServiceSelection = Boolean(
+    cleanText(payload.desiredService) ||
+      cleanText(payload.serviceId) ||
+      cleanList(payload.desiredServices).length ||
+      cleanList(payload.serviceIds).length
+  );
+  if (!hasServiceSelection) {
+    errors.desired_service = "Please choose at least one service.";
   }
 
   if (!cleanText(payload.appointmentDate)) {
@@ -138,31 +234,49 @@ function validateAppointmentPayload(payload = {}) {
   }
 }
 
-export async function submitLead(payload = {}) {
+export async function submitCallback(payload = {}) {
   validateLeadPayload(payload);
+  const callbackService = await resolveBookedService(
+    cleanText(payload.serviceInterest),
+    cleanText(payload.serviceId),
+    "service_interest"
+  );
 
-  const lead = await createLeadRequest({
-    slug: slug("lead"),
+  const callback = await createCallbackRequest({
+    slug: slug("callback"),
     sessionId: payload.sessionId || null,
+    careClientId: cleanText(payload.careClientId),
     fullName: cleanText(payload.fullName),
     phone: normalizePhone(payload.phone),
     email: cleanText(payload.email),
     preferredContactMethod: cleanText(payload.preferredContactMethod),
     preferredContactTime: cleanText(payload.preferredContactTime),
-    serviceInterest: cleanText(payload.serviceInterestRaw) || cleanText(payload.serviceInterest),
+    serviceInterest: callbackService.name,
+    serviceId: callbackService.id,
     county: cleanText(payload.county),
-    message: cleanText(payload.message)
+    message: cleanText(payload.message),
+    authenticatedUserId: cleanText(payload.authenticatedUserId)
   });
 
-  sendRequestNotifications(formatLeadNotification(lead)).catch((error) => {
-    console.error("[lead notification error]", error.message);
+  sendRequestNotifications(formatLeadNotification(callback)).catch((error) => {
+    console.error("[callback notification error]", error.message);
   });
 
-  return lead;
+  return callback;
 }
 
 export async function submitAppointment(payload = {}) {
   validateAppointmentPayload(payload);
+  const requestedNames = cleanList(payload.desiredServices);
+  const primaryRequestedName =
+    cleanText(payload.desiredServiceRaw) || cleanText(payload.desiredService);
+  const bookedServices = await resolveBookedServices({
+    desiredService: primaryRequestedName,
+    desiredServices: requestedNames,
+    suppliedServiceId: cleanText(payload.serviceId),
+    suppliedServiceIds: cleanList(payload.serviceIds)
+  });
+  const bookedService = bookedServices[0];
 
   const appointment = await createAppointmentRequest({
     slug: slug("appt"),
@@ -170,7 +284,11 @@ export async function submitAppointment(payload = {}) {
     fullName: cleanText(payload.fullName),
     phone: normalizePhone(payload.phone),
     email: cleanText(payload.email),
-    desiredService: cleanText(payload.desiredServiceRaw) || cleanText(payload.desiredService),
+    desiredService: bookedService.name,
+    serviceId: bookedService.id,
+    serviceIds: bookedServices.map((service) => service.id),
+    authenticatedUserId: cleanText(payload.authenticatedUserId),
+    callbackRequestId: cleanText(payload.callbackRequestId),
     desiredDatetimeText: buildDesiredDatetimeText({
       desiredDatetimeText: payload.desiredDatetimeText,
       appointmentDate: payload.appointmentDate,

@@ -1,4 +1,4 @@
-﻿import express from "express";
+import express from "express";
 import cors from "cors";
 import assistantRoutes from "./routes/assistant.routes.js";
 import leadsRoutes from "./routes/leads.routes.js";
@@ -24,7 +24,9 @@ app.get("/health", (req, res) => {
     status: "ok",
     service: "serenity-server",
     port: env.port,
-    environment: env.nodeEnv
+    environment: env.nodeEnv,
+    api_contract: "2026-08-21-callback-v2",
+    callback_create: "POST /api/leads/callback"
   });
 });
 

@@ -179,6 +179,15 @@ export async function updateLeadStatus(id, status) {
   return rows?.[0] || null;
 }
 
+export async function updateCallbackStatus(id, status) {
+  const rows = await updateRows(
+    "callback_requests",
+    { status, updated_at: new Date().toISOString() },
+    { id }
+  );
+  return rows?.[0] || null;
+}
+
 export async function updateAppointmentStatus(id, status) {
   const rows = await updateRows(
     "appointment_requests",
@@ -217,4 +226,12 @@ export async function updateConversationStatus(id, status) {
   );
 
   return rows?.[0] || null;
+}
+
+export async function getAdminCallbacks(options = {}) {
+  return readView("callback_requests", {
+    ...options,
+    orderBy: "created_at",
+    ascending: false
+  });
 }
