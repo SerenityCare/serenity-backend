@@ -1,4 +1,5 @@
-﻿import * as adminRepo from "../repositories/admin.repo.js";
+import * as adminRepo from "../repositories/admin.repo.js";
+import * as adminOperations from "../services/admin-operations.service.js";
 
 function getPaging(req) {
   return {
@@ -248,5 +249,101 @@ export async function sendPatientPortalEmail(req, res) {
   } catch (error) {
     console.error("[PATIENT PORTAL EMAIL ERROR]", error);
     res.status(error?.status || 500).json({ success: false, error: error?.message || "Patient portal email could not be sent." });
+  }
+}
+
+
+export async function loginAdmin(req, res) {
+  try {
+    const session = await adminOperations.loginAdmin(req.body || {});
+    res.json({ success: true, ...session });
+  } catch (error) {
+    console.error("[ADMIN LOGIN ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Sign in failed." });
+  }
+}
+
+export async function getAdminSession(req, res) {
+  try {
+    res.json({
+      success: true,
+      user: adminOperations.sessionPayload(req.careAdmin.user, req.careAdmin)
+    });
+  } catch (error) {
+    sendError(res, error, "Failed to load admin session.");
+  }
+}
+
+export async function getControlCenter(req, res) {
+  try {
+    const dashboard = await adminOperations.controlCenter(req.careAdmin);
+    sendOk(res, { dashboard });
+  } catch (error) {
+    sendError(res, error, "Failed to load Serenity control center.");
+  }
+}
+
+export async function getOperationsCatalog(req, res) {
+  try {
+    sendOk(res, { resources: adminOperations.resourceCatalog(req.careAdmin) });
+  } catch (error) {
+    sendError(res, error, "Failed to load admin areas.");
+  }
+}
+
+export async function getOperationRows(req, res) {
+  try {
+    const result = await adminOperations.resourceRows(req.careAdmin, req.params.resource, req.query);
+    sendOk(res, result);
+  } catch (error) {
+    console.error("[ADMIN RESOURCE READ ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Records could not be loaded." });
+  }
+}
+
+export async function createOperationRow(req, res) {
+  try {
+    const result = await adminOperations.createResource(req.careAdmin, req.params.resource, req.body || {});
+    res.status(201).json({ success: true, result });
+  } catch (error) {
+    console.error("[ADMIN RESOURCE CREATE ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Record could not be created." });
+  }
+}
+
+export async function updateOperationRow(req, res) {
+  try {
+    const result = await adminOperations.updateResource(req.careAdmin, req.params.resource, req.params.key, req.body || {});
+    sendOk(res, { result });
+  } catch (error) {
+    console.error("[ADMIN RESOURCE UPDATE ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Record could not be updated." });
+  }
+}
+
+export async function runOperationAction(req, res) {
+  try {
+    const result = await adminOperations.resourceAction(
+      req.careAdmin,
+      req.params.resource,
+      req.params.key,
+      req.params.action,
+      req.body || {}
+    );
+    sendOk(res, { result });
+  } catch (error) {
+    console.error("[ADMIN RESOURCE ACTION ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Action could not be completed." });
+  }
+}
+
+
+export async function getAccountOptions(req, res) {
+  try {
+    const options = await adminOperations.staffAccountOptions(req.careAdmin);
+    sendOk(res, { options });
+  } catch (error) {
+    console.error("[ACCOUNT OPTIONS ERROR]", error);
+    res.status(error?.status || 500).json({ success: false, error: error?.message || "Account options could not be loaded." });
   }
 }

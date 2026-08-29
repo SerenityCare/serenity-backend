@@ -3,7 +3,7 @@ import { env } from "../config/env.js";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PROFILE_STATUSES = new Set(["invited", "active", "inactive", "suspended", "terminated"]);
-const IDENTITY_TYPES = new Set(["staff", "client", "contact"]);
+const IDENTITY_TYPES = new Set(["staff"]);
 
 export class AccountValidationError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -70,6 +70,7 @@ export async function accountsDirectory(actorId, query = {}) {
     .from("care_profiles")
     .select("id,first_name,last_name,preferred_name,identity_type,status,employee_number,job_title,department_id,care_departments(name),care_user_roles!care_user_roles_profile_id_fkey(care_roles(name))")
     .eq("organization_id", actor.organization_id)
+    .eq("identity_type", "staff")
     .order("last_name").order("first_name").limit(500);
   if (clean(query.department)) request = request.eq("department_id", clean(query.department));
   if (String(query.include_inactive) !== "true") request = request.in("status", ["invited", "active"]);
